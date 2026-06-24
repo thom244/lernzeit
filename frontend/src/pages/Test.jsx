@@ -55,7 +55,7 @@ export default function Test() {
 
   const totalUnique = Object.keys(wordsMap).length;
   const questionNumber = askedCount + 1;
-  const progressPct = totalUnique === 0 ? 0 : Math.round((askedCount / Math.min(MAX_QUESTIONS, totalUnique * 2)) * 100);
+  const progressPct = Math.round((askedCount / MAX_QUESTIONS) * 100);
 
   useEffect(() => { inputRef.current?.focus(); }, [currentIdx]);
 
@@ -136,7 +136,7 @@ export default function Test() {
           </div>
           <div className="flex items-center gap-3">
             <span className="font-mono text-sm tabular-nums" data-testid="test-progress">
-              {questionNumber}/{Math.min(MAX_QUESTIONS, totalUnique * 2)} · {totalUnique} unique
+              {questionNumber}/{MAX_QUESTIONS} · {totalUnique} unique
             </span>
           </div>
         </div>

@@ -64,13 +64,13 @@ export default function Statistics() {
         <section className="rounded-xl border border-border bg-card p-6">
           <h2 className="font-heading font-semibold text-xl tracking-tight">Score history</h2>
           <p className="text-xs text-muted-foreground">Last {chartData.length} answers</p>
-          <div className="h-72 mt-6">
+          <div className="h-72 mt-6" style={{ minHeight: 280 }}>
             {chartData.length === 0 ? (
               <div className="h-full grid place-items-center text-sm text-muted-foreground">
                 No data yet — finish a test to see your trend.
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={280}>
                 <LineChart data={chartData} margin={{ top: 10, right: 12, bottom: 0, left: -16 }}>
                   <CartesianGrid stroke="hsl(var(--border))" strokeDasharray="3 3" />
                   <XAxis dataKey="i" stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
