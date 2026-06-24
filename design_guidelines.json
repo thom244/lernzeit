@@ -1,0 +1,125 @@
+{
+  "theme_and_archetype": {
+    "domain": "Education / Language Learning",
+    "theme": "Light & Dark Mode (Light default)",
+    "archetype": "Archetype 4 (Swiss & High-Contrast - Clean, Functional, Minimalist)",
+    "mood": "Educational, structured, distraction-free, academic yet approachable"
+  },
+  "typography": {
+    "strategy": "Soft Utility",
+    "fonts": {
+      "headings": "Outfit",
+      "body": "Figtree"
+    },
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-bold tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl font-semibold tracking-tight",
+      "h3": "text-xl sm:text-2xl font-medium",
+      "h4": "text-lg sm:text-xl font-medium",
+      "body": "text-base leading-relaxed",
+      "small": "text-sm text-muted-foreground",
+      "overline": "uppercase text-xs tracking-[0.2em] font-bold"
+    },
+    "rules": [
+      "Never use Inter for headings.",
+      "Headlines > 32px must use tracking-tight.",
+      "Use strong weight contrast to establish hierarchy."
+    ]
+  },
+  "colors": {
+    "strategy": "High contrast functional grayscale with specific article color coding acting as primary semantic accents.",
+    "light_mode": {
+      "background": "#FFFFFF",
+      "surface": "#F9FAFB",
+      "border": "#E5E7EB",
+      "text_primary": "#030712",
+      "text_secondary": "#4B5563",
+      "accent": "#000000"
+    },
+    "dark_mode": {
+      "background": "#0A0A0A",
+      "surface": "#171717",
+      "border": "#262626",
+      "text_primary": "#F9FAFB",
+      "text_secondary": "#9CA3AF",
+      "accent": "#FFFFFF"
+    },
+    "mandatory_article_colors": {
+      "die": "#c82936",
+      "das": "#407531",
+      "der": "#0062a3"
+    },
+    "rules": [
+      "CRITICAL: The 'die' (#c82936), 'das' (#407531), and 'der' (#0062a3) colors MUST be used exactly as defined for all article highlights, badges, and correct German text coloring.",
+      "Never use pure #000000 or #808080, always use slight tint (slate/zinc).",
+      "Focus states must have high contrast, usually leveraging the accent color."
+    ]
+  },
+  "spacing_and_layout": {
+    "strategy": "The Control Room Grid for dashboards and stats, Bento for Home dashboard if applicable.",
+    "rules": [
+      "Generous spacing: Use p-6, p-8, p-12 for containers.",
+      "Mobile-first responsive grids.",
+      "Cards: Subtle roundness (rounded-xl), 1px solid border, flat or ambient shadow-sm."
+    ]
+  },
+  "components": {
+    "strategy": "Shadcn UI base, heavily customized for minimal aesthetic. Subtle rounded-xl for friendly educational feel.",
+    "specifics": {
+      "cards": "border border-border bg-card text-card-foreground shadow-sm rounded-xl p-6",
+      "buttons": "h-11 px-8 rounded-lg font-medium transition-all active:scale-95",
+      "inputs": "h-12 bg-transparent border-border rounded-lg text-base focus:ring-2 focus:ring-accent",
+      "charts": "Recharts with minimalist axes."
+    }
+  },
+  "motion_interactions": {
+    "rules": [
+      "Micro-interactions on hover (slight lift -translate-y-0.5 and shadow-md increase on session cards).",
+      "Smooth entrance animations for test words (e.g., fade in up).",
+      "Color-coded visual feedback (red/green) on test verification (but do not override the article colors)."
+    ]
+  },
+  "icons": {
+    "library": "lucide-react",
+    "usage": "Use sparse, clean, functional icons."
+  },
+  "media_assets": {
+    "auth_background": "https://images.pexels.com/photos/6159262/pexels-photo-6159262.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+    "empty_state_dashboard": "https://images.pexels.com/photos/7034389/pexels-photo-7034389.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+  },
+  "pages_and_features": {
+    "auth": "Split screen layout. Left side auth form with minimalist fields, right side media_assets.auth_background.",
+    "home_dashboard": "Top stats summary. Grid of Session Cards with progress bars. Distinct 'Start Test', 'Add Session', 'Statistics' buttons.",
+    "add_word": "Clean form. Input German word -> debounced DeepL translation preview -> Save & Add Another OR Save Session.",
+    "test_page": "Focus mode layout. Large Romanian word centered. German input field below. Verify / Don't Know buttons. Top progress indicator (e.g., 5/20).",
+    "review_results": "List of attempts. Table or dense list. Romanian word | Correct German (COLORED dynamically by article) | User Input | Score (0-100). Highlight mismatches/typos.",
+    "statistics": "Total words learned, Accuracy %, Streak, Hardest words. Line chart for score history using Recharts."
+  },
+  "data_testids": [
+    "login-email-input",
+    "login-password-input",
+    "login-submit-button",
+    "dashboard-start-test-btn",
+    "dashboard-add-session-btn",
+    "dashboard-stats-btn",
+    "session-card",
+    "add-word-german-input",
+    "add-word-romanian-preview",
+    "add-word-save-btn",
+    "test-german-input",
+    "test-verify-btn",
+    "test-dont-know-btn",
+    "review-item-score"
+  ],
+  "instructions_to_main_agent": [
+    "CRITICAL: The colors for 'die' (#c82936), 'das' (#407531), and 'der' (#0062a3) MUST be implemented exactly across the UI. They are core to the learning mechanism.",
+    "Implement JWT Auth using a custom flow (email/password).",
+    "Integrate the DeepL API for translations.",
+    "For typo detection, implement the Levenshtein distance algorithm for the German word comparison and generate a 0-100 score.",
+    "Use Recharts for the statistics dashboard line charts.",
+    "Ensure the app has a working Dark/Light mode toggle utilizing Tailwind's class strategy.",
+    "Use standard HTML/Tailwind for structural layout and Shadcn for interactive components.",
+    "The test queue logic must reinforce wrong words (re-appear after 2-5 questions) and limit tests to max 20 unique words.",
+    "Ensure components are built using .js/.jsx extensions as requested, not .tsx."
+  ]
+}
