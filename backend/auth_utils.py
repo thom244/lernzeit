@@ -48,12 +48,12 @@ def create_refresh_token(user_id: str) -> str:
 
 def set_auth_cookies(response, access_token: str, refresh_token: str):
     response.set_cookie(
-        key="access_token", value=access_token, httponly=True, secure=False,
-        samesite="lax", max_age=ACCESS_TOKEN_MINUTES * 60, path="/",
+        key="access_token", value=access_token, httponly=True, secure=True,
+        samesite="none", max_age=ACCESS_TOKEN_MINUTES * 60, path="/",
     )
     response.set_cookie(
-        key="refresh_token", value=refresh_token, httponly=True, secure=False,
-        samesite="lax", max_age=REFRESH_TOKEN_DAYS * 86400, path="/",
+        key="refresh_token", value=refresh_token, httponly=True, secure=True,
+        samesite="none", max_age=REFRESH_TOKEN_DAYS * 86400, path="/",
     )
 
 

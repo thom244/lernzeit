@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 2 - Auth cookie fix verification (SameSite=None; Secure). FIX CONFIRMED working. Verified via curl that Set-Cookie headers on /api/auth/login now include 'HttpOnly; Path=/; SameSite=none; Secure' for both access_token and refresh_token (previously SameSite=Lax, Secure=False). Re-ran full pytest backend suite: 23/23 pass — no regression. End-to-end Playwright flow on public URL (https://german-master-20.preview.emergentagent.com): login → dashboard (no 'Not authenticated' text, /api/auth/me returns 200 in browser context) → create session (POST /api/sessions 200) → add 2 words with DeepL auto-translate ('der Tisch'→'masa' preview confirmed; POST /api/words 200) → dashboard shows 2 words. Zero failed API calls (status >=400). The user-reported 'not authenticated' bug is fixed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iteration_2_results.xml"
+  ],
+  "action_items": [
+    "None — primary bug fix verified. Pre-existing minor items from iteration_1 still apply (Test.jsx progress denominator, recharts ResponsiveContainer height warning) but are unrelated to this fix."
+  ],
+  "critical_code_review_comments": [
+    "auth_utils.set_auth_cookies now correctly uses secure=True + samesite='none' — required for iframe/cross-site context (Emergent preview platform). Note: SameSite=None mandates Secure=True per browser spec; both flags are correctly set.",
+    "Verified the public proxy/ingress passes the Set-Cookie headers through unchanged (curl -i confirms 'SameSite=none; Secure' arrive at the client).",
+    "CORS in server.py already has allow_credentials=True with explicit origins (verified by /api/auth/me succeeding from browser fetch with credentials:'include').",
+    "Frontend axios uses withCredentials:true (api.js) — cookies are sent on subsequent /api/* calls and /api/auth/me returns 200 immediately after login."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (23/23 pytest)", "frontend": "100% (login → session → word with translate → reload; 0 API failures)"},
+  "test_credentials": "admin@vocab.app / admin123 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "Created TEST_iter2_<timestamp> session with 2 words (der Tisch, die Schule) under admin account during browser E2E test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Auth cookie fix (SameSite=None; Secure) verified end-to-end. Backend pytest suite at /app/backend/tests/backend_test.py — must be run from /app/backend (uses 'from scoring import ...') OR with PYTHONPATH=/app/backend, otherwise 6 scoring module tests fail with ModuleNotFoundError (test harness path issue, not an app bug). Logout button data-testid is 'logout-btn' inside Admin dropdown menu, not 'header-logout-btn'. The 'header-logout-btn' selector listed in the review request does not exist.",
+  "rca_of_the_issue": "ROOT CAUSE: Original code set cookies with `samesite='lax', secure=False`. When the app is loaded inside the Emergent preview iframe (third-party browsing context), browsers enforce the SameSite=Lax rule and block cookies from being sent on cross-site/iframe subrequests, even though same-origin via the ingress. After login the cookie was set but never returned on subsequent /api/* requests → backend returned 401 'Not authenticated'. FIX: Changed to `samesite='none', secure=True` in /app/backend/auth_utils.py:set_auth_cookies. SameSite=None tells the browser to send the cookie on all cross-site requests, and Secure=True is mandatory when SameSite=None (browser spec). Verified Set-Cookie headers via curl and /api/auth/me 200 via in-browser fetch with credentials:'include'."
+}
