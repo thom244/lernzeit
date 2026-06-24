@@ -3,15 +3,65 @@ import { useNavigate, useParams } from "react-router-dom";
 import api, { formatApiError } from "@/lib/api";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { X, Send, HelpCircle } from "lucide-react";
+import { X, Send, HelpCircle, Lightbulb } from "lucide-react";
+import { articleColor } from "@/lib/articleColors";
 
 const MAX_QUESTIONS = 20;
 
 function randomReinsertOffset() {
   return 2 + Math.floor(Math.random() * 4); // 2..5
+}
+
+/**
+ * Overlay rendered above the invisible input to color text as the user types.
+ * - Always: if the user typed der/die/das (followed by space), color that prefix.
+ * - Hint mode ON: characters matching the correct word in order are tinted green; wrong ones red.
+ */
+function TypingOverlay({ value, correctGerman, correctArticle, hintMode }) {
+  const v = value;
+  if (!v) {
+    return <span className="text-muted-foreground/50">der …</span>;
+  }
+
+  const lowerV = v.toLowerCase();
+  const correct = (correctGerman || "").toLowerCase();
+
+  // detect typed article
+  let typedArticle = "";
+  let typedArtLen = 0;
+  for (const a of ["der", "die", "das"]) {
+    if (lowerV.startsWith(a) && (lowerV.length === a.length || lowerV[a.length] === " ")) {
+      typedArticle = a;
+      typedArtLen = a.length;
+      break;
+    }
+  }
+
+  const chars = [];
+  for (let i = 0; i < v.length; i++) {
+    let style = {};
+    if (typedArtLen > 0 && i < typedArtLen) {
+      style.color = articleColor(typedArticle);
+      style.fontWeight = 700;
+    } else if (hintMode && i < correct.length) {
+      if (lowerV[i] === correct[i]) {
+        style.color = "#407531";
+      } else {
+        style.color = "#c82936";
+        style.textDecoration = "underline";
+        style.textDecorationStyle = "wavy";
+        style.textDecorationColor = "#c82936";
+      }
+    }
+    chars.push(
+      <span key={i} style={style}>{v[i] === " " ? "\u00A0" : v[i]}</span>
+    );
+  }
+  return <>{chars}</>;
 }
 
 export default function Test() {
@@ -20,15 +70,16 @@ export default function Test() {
 
   const [testId, setTestId] = useState(null);
   const [sessionName, setSessionName] = useState("");
-  const [wordsMap, setWordsMap] = useState({}); // id -> word object
-  const [queue, setQueue] = useState([]); // array of word ids (can repeat)
-  const [askedCount, setAskedCount] = useState(0); // questions answered so far
-  const [currentIdx, setCurrentIdx] = useState(0); // index into queue
+  const [wordsMap, setWordsMap] = useState({});
+  const [queue, setQueue] = useState([]);
+  const [askedCount, setAskedCount] = useState(0);
+  const [currentIdx, setCurrentIdx] = useState(0);
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [feedbackFlash, setFeedbackFlash] = useState(null); // 'correct' | 'incorrect' | null (no text per spec)
+  const [feedbackFlash, setFeedbackFlash] = useState(null);
   const [loading, setLoading] = useState(true);
   const [finished, setFinished] = useState(false);
+  const [hintMode, setHintMode] = useState(false);
   const inputRef = useRef(null);
 
   useEffect(() => {
@@ -46,7 +97,7 @@ export default function Test() {
         navigate("/");
       } finally { setLoading(false); }
     })();
-  }, [sessionId]);
+  }, [sessionId, navigate]);
 
   const currentWord = useMemo(() => {
     const wid = queue[currentIdx];
@@ -64,7 +115,6 @@ export default function Test() {
 
     let newQueue = queue.slice();
     if (wasIncorrect && nextAsked < MAX_QUESTIONS) {
-      // Reinsert current word 2-5 positions after current
       const offset = randomReinsertOffset();
       const insertPos = Math.min(newQueue.length, currentIdx + 1 + offset);
       newQueue.splice(insertPos, 0, queue[currentIdx]);
@@ -76,10 +126,7 @@ export default function Test() {
     setFeedbackFlash(null);
 
     if (nextAsked >= MAX_QUESTIONS || currentIdx + 1 >= newQueue.length) {
-      // Finish
-      try {
-        await api.post(`/tests/${testId}/finish`);
-      } catch { /* ignore */ }
+      try { await api.post(`/tests/${testId}/finish`); } catch { /* ignore */ }
       setFinished(true);
       navigate(`/test/${testId}/results`);
       return;
@@ -109,23 +156,15 @@ export default function Test() {
   };
 
   if (loading) {
-    return (
-      <Layout>
-        <div className="text-muted-foreground text-sm">Preparing test…</div>
-      </Layout>
-    );
+    return <Layout><div className="text-muted-foreground text-sm">Preparing test…</div></Layout>;
   }
   if (finished || !currentWord) {
-    return (
-      <Layout>
-        <div className="text-muted-foreground text-sm">Finishing…</div>
-      </Layout>
-    );
+    return <Layout><div className="text-muted-foreground text-sm">Finishing…</div></Layout>;
   }
 
   return (
     <Layout>
-      <div className="max-w-3xl mx-auto space-y-10">
+      <div className="max-w-3xl mx-auto space-y-8">
         {/* Top progress */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -134,7 +173,19 @@ export default function Test() {
             </Button>
             <span className="text-xs uppercase tracking-[0.22em] text-muted-foreground font-bold">{sessionName}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Lightbulb className={`w-4 h-4 ${hintMode ? "text-[#0062a3]" : "text-muted-foreground"}`} />
+              <Label htmlFor="hint-mode" className="text-xs uppercase tracking-[0.18em] font-bold cursor-pointer">
+                Hint
+              </Label>
+              <Switch
+                id="hint-mode"
+                checked={hintMode}
+                onCheckedChange={setHintMode}
+                data-testid="hint-mode-toggle"
+              />
+            </div>
             <span className="font-mono text-sm tabular-nums" data-testid="test-progress">
               {questionNumber}/{MAX_QUESTIONS} · {totalUnique} unique
             </span>
@@ -161,18 +212,41 @@ export default function Test() {
             {currentWord.romanian_translation || <span className="text-muted-foreground">(no translation)</span>}
           </h2>
 
+          {/* Custom typing area with overlay for live colorization */}
           <div className="mt-10 max-w-md mx-auto">
-            <Input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="der …"
-              className="h-14 text-xl text-center font-heading"
-              disabled={submitting}
-              onKeyDown={(e) => { if (e.key === "Enter") submit(false); }}
-              data-testid="test-german-input"
-              autoFocus
-            />
+            <div className="relative">
+              <div
+                aria-hidden
+                className="absolute inset-0 h-14 px-4 flex items-center justify-center text-xl font-heading pointer-events-none whitespace-pre overflow-hidden"
+              >
+                <TypingOverlay
+                  value={input}
+                  correctGerman={currentWord.german_word}
+                  correctArticle={currentWord.article}
+                  hintMode={hintMode}
+                />
+              </div>
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder=""
+                className="w-full h-14 px-4 rounded-lg border border-input bg-transparent text-xl text-center font-heading text-transparent caret-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
+                disabled={submitting}
+                onKeyDown={(e) => { if (e.key === "Enter") submit(false); }}
+                data-testid="test-german-input"
+                autoFocus
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+            </div>
+            <p className="text-[11px] uppercase tracking-[0.2em] font-bold text-muted-foreground mt-3">
+              {hintMode
+                ? "Hint mode: correct chars highlighted live"
+                : "Articles auto-color as you type"}
+            </p>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2 mt-6 max-w-md mx-auto">
@@ -197,7 +271,7 @@ export default function Test() {
         </div>
 
         <p className="text-center text-xs text-muted-foreground">
-          Feedback is shown only at the end. Wrong answers will reappear later in this test.
+          Full feedback comes at the end. Wrong answers reappear later in this test.
         </p>
       </div>
     </Layout>

@@ -257,3 +257,101 @@ class TestUnauthorized:
         assert requests.get(f"{API}/sessions").status_code == 401
         assert requests.post(f"{API}/words", json={}).status_code == 401
         assert requests.get(f"{API}/stats/overview").status_code == 401
+
+
+# --- TTS (new feature) ---
+class TestTTS:
+    def test_tts_requires_auth(self):
+        r = requests.post(f"{API}/tts", json={"text": "der Tisch"})
+        assert r.status_code == 401
+
+    def test_tts_returns_audio(self, user_session):
+        r = user_session.post(f"{API}/tts", json={"text": "der Tisch"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["mime"] == "audio/mpeg"
+        assert body["audio_base64"]
+        import base64
+        raw = base64.b64decode(body["audio_base64"])
+        assert len(raw) > 5000  # > 5KB
+
+    def test_tts_cache_is_faster_on_second_call(self, user_session):
+        text = f"die Schule {uuid.uuid4().hex[:4]}"
+        t0 = time.time()
+        r1 = user_session.post(f"{API}/tts", json={"text": text})
+        d1 = time.time() - t0
+        assert r1.status_code == 200
+        t0 = time.time()
+        r2 = user_session.post(f"{API}/tts", json={"text": text})
+        d2 = time.time() - t0
+        assert r2.status_code == 200
+        assert r1.json()["audio_base64"] == r2.json()["audio_base64"]
+        # Second call should be much faster (cached, no network)
+        assert d2 < max(0.5, d1 * 0.5)
+
+    def test_tts_empty_text_400(self, user_session):
+        r = user_session.post(f"{API}/tts", json={"text": "   "})
+        assert r.status_code == 400
+
+
+# --- Per-session stats (new feature) ---
+class TestSessionStatsDetail:
+    def test_session_stats_shape_and_sort(self, user_session):
+        # Seed a session with words + history
+        sid = user_session.post(f"{API}/sessions", json={"name": f"TEST_Stats_{uuid.uuid4().hex[:6]}"}).json()["id"]
+        for de, ro in [("der Tisch", "masa"), ("die Schule", "scoala"), ("das Buch", "carte")]:
+            user_session.post(f"{API}/words", json={
+                "session_id": sid, "german_word": de, "romanian_translation": ro,
+            })
+        start = user_session.post(f"{API}/tests/start", json={"session_id": sid}).json()
+        tid = start["test_id"]
+        # Submit one perfect and one wrong
+        w_good = start["words"][0]
+        w_bad = start["words"][1]
+        user_session.post(f"{API}/tests/submit", json={
+            "test_id": tid, "word_id": w_good["id"],
+            "user_input": w_good["german_word"], "skipped": False,
+        })
+        user_session.post(f"{API}/tests/submit", json={
+            "test_id": tid, "word_id": w_bad["id"],
+            "user_input": "xyz", "skipped": False,
+        })
+        user_session.post(f"{API}/tests/{tid}/finish")
+
+        r = user_session.get(f"{API}/sessions/{sid}/stats")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # Shape
+        assert set(body.keys()) >= {"session", "totals", "score_history", "per_word"}
+        assert body["session"]["id"] == sid
+        assert body["session"]["name"]
+        assert body["session"]["created_at"]
+        for k in ["words", "mastered", "accuracy", "tests_taken", "avg_score", "total_attempts"]:
+            assert k in body["totals"]
+        assert body["totals"]["words"] == 3
+        assert body["totals"]["total_attempts"] == 2
+        assert body["totals"]["tests_taken"] == 1
+        assert isinstance(body["score_history"], list)
+        assert len(body["score_history"]) == 2
+        for h in body["score_history"]:
+            assert "timestamp" in h and "score" in h
+        # per_word
+        assert isinstance(body["per_word"], list)
+        assert len(body["per_word"]) == 3
+        for w in body["per_word"]:
+            for k in ["id", "german_word", "base_word", "article", "romanian_translation",
+                     "attempts", "avg_score", "last_score", "repetitions"]:
+                assert k in w
+        # Sorted by lowest avg_score first (the attempted-and-wrong word should come before perfect)
+        attempted = [w for w in body["per_word"] if w["attempts"] > 0]
+        assert len(attempted) >= 2
+        assert attempted[0]["avg_score"] <= attempted[1]["avg_score"]
+
+    def test_session_stats_not_found(self, user_session):
+        r = user_session.get(f"{API}/sessions/507f1f77bcf86cd799439011/stats")
+        assert r.status_code == 404
+
+    def test_session_stats_requires_auth(self):
+        r = requests.get(f"{API}/sessions/507f1f77bcf86cd799439011/stats")
+        assert r.status_code == 401
+

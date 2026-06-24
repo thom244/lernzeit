@@ -7,6 +7,7 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import { ArticleBadge } from "@/components/GermanWord";
+import { SpeakButton } from "@/components/SpeakButton";
 import { articleColor } from "@/lib/articleColors";
 
 /** Render the user's input with mismatched characters highlighted vs the correct base word. */
@@ -125,12 +126,15 @@ export default function Results() {
                   <tr key={i} className="border-b border-border last:border-0" data-testid={`result-row-${i}`}>
                     <td className="px-4 py-4 font-heading font-medium">{a.romanian_translation}</td>
                     <td className="px-4 py-4">
-                      <span className="font-heading font-semibold">
-                        {correctArticle && (
-                          <span style={{ color: articleColor(correctArticle) }}>{correctArticle} </span>
-                        )}
-                        <span>{correctBase}</span>
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-heading font-semibold">
+                          {correctArticle && (
+                            <span style={{ color: articleColor(correctArticle) }}>{correctArticle} </span>
+                          )}
+                          <span>{correctBase}</span>
+                        </span>
+                        <SpeakButton text={a.correct_answer} testId={`speak-result-${i}`} />
+                      </div>
                     </td>
                     <td className="px-4 py-4 font-mono">
                       {a.skipped ? (

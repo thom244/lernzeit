@@ -25,6 +25,7 @@ from auth_utils import (
 )
 from scoring import evaluate_answer, parse_german, update_spaced_repetition
 from translator import translate_de_to_ro
+from tts import synthesize_german
 
 
 # ---------- DB ----------
@@ -103,6 +104,11 @@ class WordOut(BaseModel):
 
 class TranslateIn(BaseModel):
     text: str
+
+
+class TTSIn(BaseModel):
+    text: str
+    voice: Optional[str] = "alloy"
 
 
 class TestStartIn(BaseModel):
@@ -265,6 +271,23 @@ async def translate(body: TranslateIn, user=CurrentUser):
         raise HTTPException(status_code=502, detail=f"Translation failed: {e}")
 
 
+# ---------- Text-to-Speech ----------
+@api.post("/tts")
+async def tts(body: TTSIn, user=CurrentUser):
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text required")
+    if len(text) > 200:
+        raise HTTPException(status_code=400, detail="Text too long")
+    try:
+        audio = await synthesize_german(text, voice=body.voice or "alloy")
+    except Exception as e:
+        logger.exception("TTS failed")
+        raise HTTPException(status_code=502, detail=f"TTS failed: {e}")
+    import base64
+    return {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime": "audio/mpeg"}
+
+
 # ---------- Sessions ----------
 async def _session_stats(user_id: str, session_id: ObjectId) -> dict:
     words = await db.words.find({"user_id": user_id, "session_id": session_id}).to_list(2000)
@@ -319,6 +342,75 @@ async def delete_session(session_id: str, user=CurrentUser):
         raise HTTPException(status_code=404, detail="Session not found")
     await db.words.delete_many({"session_id": sid, "user_id": user["id"]})
     return {"ok": True}
+
+
+@api.get("/sessions/{session_id}/stats")
+async def session_stats_detail(session_id: str, user=CurrentUser):
+    sid = oid(session_id)
+    session = await db.sessions.find_one({"_id": sid, "user_id": user["id"]})
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    words = await db.words.find({"user_id": user["id"], "session_id": sid}).to_list(2000)
+    word_ids = [w["_id"] for w in words]
+    history = await db.test_history.find({
+        "user_id": user["id"],
+        "word_id": {"$in": word_ids},
+    }).sort("timestamp", 1).to_list(5000)
+
+    total_attempts = len(history)
+    avg_score = round(sum(h["score"] for h in history) / total_attempts, 1) if total_attempts else 0.0
+    correct = sum(1 for h in history if h["score"] >= 85)
+    accuracy = round(100 * correct / total_attempts, 1) if total_attempts else 0.0
+    mastered = sum(1 for w in words if w.get("repetitions", 0) >= 3 and w.get("last_score", 0) >= 80)
+    tests_taken = await db.tests.count_documents({"user_id": user["id"], "session_id": sid, "completed": True})
+
+    score_history = [{"timestamp": h["timestamp"], "score": h["score"]} for h in history]
+
+    # Per-word stats
+    by_word = {}
+    for h in history:
+        wid = str(h["word_id"])
+        s = by_word.setdefault(wid, {"attempts": 0, "total_score": 0, "scores": []})
+        s["attempts"] += 1
+        s["total_score"] += h["score"]
+        s["scores"].append(h["score"])
+
+    per_word = []
+    for w in words:
+        wid = str(w["_id"])
+        bw = by_word.get(wid, {"attempts": 0, "total_score": 0, "scores": []})
+        per_word.append({
+            "id": wid,
+            "german_word": w["german_word"],
+            "base_word": w.get("base_word", ""),
+            "article": w.get("article", ""),
+            "romanian_translation": w.get("romanian_translation", ""),
+            "attempts": bw["attempts"],
+            "avg_score": round(bw["total_score"] / bw["attempts"], 1) if bw["attempts"] else 0,
+            "last_score": w.get("last_score", 0),
+            "repetitions": w.get("repetitions", 0),
+            "next_review_date": w.get("next_review_date"),
+        })
+    per_word.sort(key=lambda r: (r["avg_score"] if r["attempts"] else 999, -r["attempts"]))
+
+    return {
+        "session": {
+            "id": str(session["_id"]),
+            "name": session["name"],
+            "created_at": session.get("created_at"),
+        },
+        "totals": {
+            "words": len(words),
+            "mastered": mastered,
+            "total_attempts": total_attempts,
+            "avg_score": avg_score,
+            "accuracy": accuracy,
+            "tests_taken": tests_taken,
+        },
+        "score_history": score_history,
+        "per_word": per_word,
+    }
 
 
 # ---------- Words ----------

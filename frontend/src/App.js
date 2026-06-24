@@ -13,6 +13,7 @@ import AddWord from "@/pages/AddWord";
 import Test from "@/pages/Test";
 import Results from "@/pages/Results";
 import Statistics from "@/pages/Statistics";
+import SessionStats from "@/pages/SessionStats";
 
 export default function App() {
   return (
@@ -27,6 +28,7 @@ export default function App() {
             <Route path="/session/:sessionId/test" element={<ProtectedRoute><Test /></ProtectedRoute>} />
             <Route path="/test/:testId/results" element={<ProtectedRoute><Results /></ProtectedRoute>} />
             <Route path="/statistics" element={<ProtectedRoute><Statistics /></ProtectedRoute>} />
+            <Route path="/session/:sessionId/stats" element={<ProtectedRoute><SessionStats /></ProtectedRoute>} />
           </Routes>
           <Toaster richColors closeButton position="top-right" />
         </BrowserRouter>

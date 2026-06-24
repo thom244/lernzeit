@@ -1,0 +1,31 @@
+{
+  "summary": "Iteration 3 - Verified 3 new features (TTS, per-session deep-dive stats, real-time typing feedback + hint mode) end-to-end. Backend pytest suite: 30/30 PASS (added 9 new tests: 4 for TTS endpoint incl. auth/empty-text/cache, 3 for /api/sessions/{id}/stats incl. shape/sort/404/auth, kept 21 regression). Frontend E2E on public URL: TypingOverlay renders der=#0062a3 (blue), die=#c82936 (red), das=#407531 (green) on the test page exactly as spec'd; underlying input.value remains plain text. Hint mode toggle (data-testid=hint-mode-toggle) enables live char-by-char colorization (mismatches red with wavy underline). SpeakButtons present and working on AddWord list (data-testid=speak-{id}) and SessionStats per-word table (data-testid=ss-speak-{id}); both trigger POST /api/tts returning 200. /session/:id/stats page shows ss-totals grid, ss-per-word table with ss-word-{id} rows, Start test + Add words nav buttons. No 5xx errors during the full E2E run.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iteration_3_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "tts.py uses an unbounded in-memory dict cache — fine for current usage but could grow with diverse inputs over a long-running process; consider an LRU bound (e.g. functools.lru_cache wrapper or cachetools.TTLCache) if usage scales.",
+    "server.py is ~720 lines and approaches the 700-line guideline; consider splitting routers (auth, sessions, words, tests, stats, tts) into separate modules for maintainability.",
+    "SessionStats: chart correctly hides when score_history is empty and shows a friendly empty-state message ('Practice this session to see your trend.'). Verified on a session with 0 tests — no recharts error/warning.",
+    "Test.jsx TypingOverlay: transparent input + absolutely-positioned overlay div pattern works flawlessly across der/die/das; ENTER submits, autoFocus/autoCorrect/spellCheck disabled — good UX choices. Underlying input.value is plain text (verified via DOM read), so form submission and server scoring receive raw value untouched.",
+    "All new endpoints correctly require auth via CurrentUser dependency; unauth calls return 401."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added TestTTS + TestSessionStatsDetail classes)"
+  ],
+  "success_rate": { "backend": "100% (30/30 pytest)", "frontend": "100% (all data-testids resolved, /api/tts 200, /api/sessions/{id}/stats 200, overlay colors exact match)" },
+  "test_credentials": "admin@vocab.app / admin123 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "Reused TEST_iter2_* session (2 words) from iteration 2 for SessionStats + AddWord + Test page checks. Pytest fixtures create per-test isolated TEST_* sessions and a fresh user per session-scope.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All 3 new features verified end-to-end. Backend tests in /app/backend/tests/backend_test.py run from /app/backend with PYTHONPATH=/app/backend. TTS first call takes ~1-3s (real OpenAI call via EMERGENT_LLM_KEY); cached subsequent calls are instant — both verified. Color codes for articles: der=rgb(0,98,163) #0062a3, die=rgb(200,41,54) #c82936, das=rgb(64,117,49) #407531. To validate the recharts score-trend chart visually you must first run at least one test in the session (submit ≥1 answer) so score_history is non-empty.",
+  "rca_of_the_issue": "N/A - feature addition validation, all features pass."
+}

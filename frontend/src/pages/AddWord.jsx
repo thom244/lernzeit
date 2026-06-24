@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { ArrowLeft, Check, Plus, Loader2 } from "lucide-react";
 import { GermanWord, ArticleBadge } from "@/components/GermanWord";
+import { SpeakButton } from "@/components/SpeakButton";
 
 export default function AddWord() {
   const { sessionId } = useParams();
@@ -153,6 +154,7 @@ export default function AddWord() {
                     <div className="flex items-center gap-3 min-w-0">
                       <ArticleBadge article={w.article} />
                       <GermanWord word={w.german_word} article={w.article} baseWord={w.base_word} size="md" />
+                      <SpeakButton text={w.german_word} testId={`speak-${w.id}`} />
                     </div>
                     <span className="text-sm text-muted-foreground truncate max-w-[40%] text-right">{w.romanian_translation}</span>
                   </li>

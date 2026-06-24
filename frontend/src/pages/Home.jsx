@@ -15,7 +15,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import { Plus, Play, Trash2, BarChart3, BookOpen, Sparkles } from "lucide-react";
+import { Plus, Play, Trash2, BarChart3, BookOpen, Sparkles, LineChart } from "lucide-react";
 
 function StatBlock({ label, value, accent }) {
   return (
@@ -26,7 +26,7 @@ function StatBlock({ label, value, accent }) {
   );
 }
 
-function SessionCard({ session, onDelete, onStart, onAdd }) {
+function SessionCard({ session, onDelete, onStart, onAdd, onStats }) {
   const pct = Math.min(100, session.word_count === 0 ? 0 : Math.round((session.mastered_count / session.word_count) * 100));
   return (
     <div className="rounded-xl border border-border bg-card p-6 lift-on-hover" data-testid="session-card">
@@ -85,6 +85,16 @@ function SessionCard({ session, onDelete, onStart, onAdd }) {
         >
           <Plus className="w-4 h-4 mr-1" /> Add word
         </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-10 w-10 rounded-lg"
+          onClick={() => onStats(session.id)}
+          title="Session insights"
+          data-testid={`session-stats-${session.id}`}
+        >
+          <LineChart className="w-4 h-4" />
+        </Button>
       </div>
     </div>
   );
@@ -142,6 +152,7 @@ export default function Home() {
 
   const startTest = async (id) => navigate(`/session/${id}/test`);
   const addWord = (id) => navigate(`/session/${id}/add-word`);
+  const goStats = (id) => navigate(`/session/${id}/stats`);
 
   return (
     <Layout>
@@ -236,7 +247,7 @@ export default function Home() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {sessions.map((s) => (
-                <SessionCard key={s.id} session={s} onDelete={deleteSession} onStart={startTest} onAdd={addWord} />
+                <SessionCard key={s.id} session={s} onDelete={deleteSession} onStart={startTest} onAdd={addWord} onStats={goStats} />
               ))}
             </div>
           )}
