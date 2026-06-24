@@ -81,9 +81,9 @@ def evaluate_answer(user_input: str, correct_german: str):
 
 
 def update_spaced_repetition(word: dict, score: int) -> dict:
-    """Return updated SR fields. word has ease_factor, interval, repetitions."""
+    """Return updated SR fields. word has ease_factor, interval_days, repetitions."""
     ease = float(word.get("ease_factor", 2.5))
-    interval = int(word.get("interval", 1))
+    interval = int(word.get("interval_days", 1))
     reps = int(word.get("repetitions", 0))
 
     if score < 60:
@@ -109,7 +109,7 @@ def update_spaced_repetition(word: dict, score: int) -> dict:
     next_review = datetime.now(timezone.utc) + timedelta(days=interval)
     return {
         "ease_factor": round(ease, 2),
-        "interval": interval,
+        "interval_days": interval,
         "repetitions": reps,
         "last_score": score,
         "next_review_date": next_review.isoformat(),

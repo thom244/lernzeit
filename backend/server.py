@@ -1,4 +1,3 @@
-"""Main FastAPI application for German vocabulary learner."""
 from dotenv import load_dotenv
 from pathlib import Path
 
@@ -13,27 +12,20 @@ from typing import List, Optional
 
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Response, Request
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-from bson import ObjectId
 from pydantic import BaseModel, EmailStr, Field
 
 from auth_utils import (
     hash_password, verify_password,
     create_access_token, create_refresh_token,
     set_auth_cookies, clear_auth_cookies,
-    get_current_user_factory, decode_token,
+    get_current_user, decode_token,
 )
 from scoring import evaluate_answer, parse_german, update_spaced_repetition
 from translator import translate_de_to_ro
 from tts import synthesize_german
+import supabase_db as db
 
 
-# ---------- DB ----------
-mongo_url = os.environ["MONGO_URL"]
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ["DB_NAME"]]
-
-# ---------- App ----------
 app = FastAPI(title="German Vocab Learner API")
 
 frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:3000")
@@ -50,7 +42,6 @@ logger = logging.getLogger("vocab")
 logging.basicConfig(level=logging.INFO)
 
 
-# ---------- Pydantic models ----------
 class RegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
@@ -122,112 +113,89 @@ class TestSubmitIn(BaseModel):
     skipped: bool = False
 
 
-# ---------- Auth dependency ----------
-get_current_user = None  # set after startup
-
-
 def _user_dep():
     async def dep(request: Request):
         return await get_current_user(request)
     return dep
 
 
-CurrentUser = Depends(_user_dep())
-
-
-# ---------- Helpers ----------
-def oid(s: str) -> ObjectId:
-    try:
-        return ObjectId(s)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid id")
+DynUser = Depends(_user_dep())
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def serialize_word(doc: dict) -> dict:
+def _serialize_word(w: dict, set_id: str) -> dict:
     return {
-        "id": str(doc["_id"]),
-        "session_id": str(doc["session_id"]),
-        "german_word": doc["german_word"],
-        "base_word": doc.get("base_word", ""),
-        "article": doc.get("article", ""),
-        "romanian_translation": doc.get("romanian_translation", ""),
-        "ease_factor": float(doc.get("ease_factor", 2.5)),
-        "interval": int(doc.get("interval", 1)),
-        "repetitions": int(doc.get("repetitions", 0)),
-        "last_score": int(doc.get("last_score", 0)),
-        "next_review_date": doc.get("next_review_date", now_iso()),
+        "id": str(w["id"]),
+        "session_id": set_id,
+        "german_word": w["german_word"],
+        "base_word": w.get("base_word", ""),
+        "article": w.get("article", ""),
+        "romanian_translation": w.get("romanian_translation", ""),
+        "ease_factor": float(w.get("ease_factor", 2.5)),
+        "interval": int(w.get("interval_days", 1)),
+        "repetitions": int(w.get("repetitions", 0)),
+        "last_score": int(w.get("last_score", 0)),
+        "next_review_date": w.get("next_review_date", now_iso()),
     }
 
 
-# ---------- Startup ----------
+def _word_to_dict(w: dict) -> dict:
+    w["id"] = str(w["id"])
+    return w
+
+
 @app.on_event("startup")
 async def on_startup():
-    global get_current_user
-    get_current_user = await get_current_user_factory(db)
-    await db.users.create_index("email", unique=True)
-    await db.sessions.create_index("user_id")
-    await db.words.create_index([("user_id", 1), ("session_id", 1)])
-    await db.words.create_index("next_review_date")
-    await db.test_history.create_index([("user_id", 1), ("timestamp", -1)])
-    await db.tests.create_index([("user_id", 1), ("created_at", -1)])
-
-    # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@vocab.app")
     admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
-    existing = await db.users.find_one({"email": admin_email})
+    existing = await db.select_one("profiles", {"email": f"eq.{admin_email}"})
     if existing is None:
-        await db.users.insert_one({
+        await db.insert("profiles", {
             "email": admin_email,
             "password_hash": hash_password(admin_password),
             "name": "Admin",
-            "role": "admin",
-            "created_at": now_iso(),
+            "auth_provider": "email",
         })
         logger.info("Seeded admin user")
     elif not verify_password(admin_password, existing["password_hash"]):
-        await db.users.update_one(
-            {"email": admin_email},
-            {"$set": {"password_hash": hash_password(admin_password)}},
-        )
+        await db.update("profiles", {"password_hash": hash_password(admin_password)}, {"email": f"eq.{admin_email}"})
 
 
 @app.on_event("shutdown")
 async def on_shutdown():
-    client.close()
+    pass
 
 
-# ---------- Auth endpoints ----------
 @api.post("/auth/register", response_model=UserOut)
 async def register(body: RegisterIn, response: Response):
     email = body.email.lower().strip()
-    if await db.users.find_one({"email": email}):
+    existing = await db.select_one("profiles", {"email": f"eq.{email}"})
+    if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     doc = {
         "email": email,
         "password_hash": hash_password(body.password),
         "name": body.name or email.split("@")[0],
-        "role": "user",
-        "created_at": now_iso(),
+        "auth_provider": "email",
     }
-    result = await db.users.insert_one(doc)
-    uid = str(result.inserted_id)
+    row = await db.insert("profiles", doc)
+    uid = str(row["id"])
     set_auth_cookies(response, create_access_token(uid, email), create_refresh_token(uid))
-    return UserOut(id=uid, email=email, name=doc["name"], role="user")
+    return UserOut(id=uid, email=email, name=row["name"], role="user")
 
 
 @api.post("/auth/login", response_model=UserOut)
 async def login(body: LoginIn, response: Response):
     email = body.email.lower().strip()
-    user = await db.users.find_one({"email": email})
+    user = await db.select_one("profiles", {"email": f"eq.{email}"})
     if not user or not verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    uid = str(user["_id"])
+    uid = str(user["id"])
     set_auth_cookies(response, create_access_token(uid, email), create_refresh_token(uid))
-    return UserOut(id=uid, email=email, name=user.get("name"), role=user.get("role", "user"))
+    return UserOut(id=uid, email=email, name=user.get("name"), role="user")
 
 
 @api.post("/auth/logout")
@@ -237,8 +205,8 @@ async def logout(response: Response):
 
 
 @api.get("/auth/me", response_model=UserOut)
-async def me(user=CurrentUser):
-    return UserOut(id=user["id"], email=user["email"], name=user.get("name"), role=user.get("role", "user"))
+async def me(user=DynUser):
+    return UserOut(id=user["id"], email=user["email"], name=user.get("name"), role="user")
 
 
 @api.post("/auth/refresh")
@@ -251,16 +219,15 @@ async def refresh(request: Request, response: Response):
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
     uid = payload["sub"]
-    user = await db.users.find_one({"_id": oid(uid)})
+    user = await db.select_one("profiles", {"id": f"eq.{uid}"})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
     set_auth_cookies(response, create_access_token(uid, user["email"]), create_refresh_token(uid))
     return {"ok": True}
 
 
-# ---------- Translation ----------
 @api.post("/translate")
-async def translate(body: TranslateIn, user=CurrentUser):
+async def translate(body: TranslateIn, user=DynUser):
     if not body.text.strip():
         return {"translation": ""}
     try:
@@ -271,9 +238,8 @@ async def translate(body: TranslateIn, user=CurrentUser):
         raise HTTPException(status_code=502, detail=f"Translation failed: {e}")
 
 
-# ---------- Text-to-Speech ----------
 @api.post("/tts")
-async def tts(body: TTSIn, user=CurrentUser):
+async def tts(body: TTSIn, user=DynUser):
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Text required")
@@ -288,9 +254,8 @@ async def tts(body: TTSIn, user=CurrentUser):
     return {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime": "audio/mpeg"}
 
 
-# ---------- Sessions ----------
-async def _session_stats(user_id: str, session_id: ObjectId) -> dict:
-    words = await db.words.find({"user_id": user_id, "session_id": session_id}).to_list(2000)
+async def _set_stats(user_id: str, set_id: str) -> dict:
+    words = await db.select("vocabulary_words", {"user_id": f"eq.{user_id}", "set_id": f"eq.{set_id}"})
     if not words:
         return {"word_count": 0, "mastered_count": 0, "avg_score": 0.0}
     mastered = sum(1 for w in words if w.get("repetitions", 0) >= 3 and w.get("last_score", 0) >= 80)
@@ -300,74 +265,81 @@ async def _session_stats(user_id: str, session_id: ObjectId) -> dict:
 
 
 @api.post("/sessions", response_model=SessionOut)
-async def create_session(body: SessionCreate, user=CurrentUser):
+async def create_session(body: SessionCreate, user=DynUser):
     doc = {
         "user_id": user["id"],
         "name": body.name.strip(),
-        "created_at": now_iso(),
+        "description": "",
     }
-    result = await db.sessions.insert_one(doc)
-    return SessionOut(id=str(result.inserted_id), name=doc["name"], created_at=doc["created_at"])
+    row = await db.insert("word_sets", doc)
+    created = row.get("created_at", now_iso())
+    if isinstance(created, datetime):
+        created = created.isoformat()
+    return SessionOut(id=str(row["id"]), name=row["name"], created_at=str(created))
 
 
 @api.get("/sessions", response_model=List[SessionOut])
-async def list_sessions(user=CurrentUser):
-    sessions = await db.sessions.find({"user_id": user["id"]}).sort("created_at", -1).to_list(500)
+async def list_sessions(user=DynUser):
+    rows = await db.select("word_sets", {"user_id": f"eq.{user['id']}"}, order="created_at.desc")
     out = []
-    for s in sessions:
-        stats = await _session_stats(user["id"], s["_id"])
-        out.append(SessionOut(
-            id=str(s["_id"]),
-            name=s["name"],
-            created_at=s["created_at"],
-            **stats,
-        ))
+    for s in rows:
+        sid = str(s["id"])
+        stats = await _set_stats(user["id"], sid)
+        created = s.get("created_at", now_iso())
+        if isinstance(created, datetime):
+            created = created.isoformat()
+        out.append(SessionOut(id=sid, name=s["name"], created_at=str(created), **stats))
     return out
 
 
 @api.get("/sessions/{session_id}", response_model=SessionOut)
-async def get_session(session_id: str, user=CurrentUser):
-    s = await db.sessions.find_one({"_id": oid(session_id), "user_id": user["id"]})
+async def get_session(session_id: str, user=DynUser):
+    s = await db.select_one("word_sets", {"id": f"eq.{session_id}", "user_id": f"eq.{user['id']}"})
     if not s:
         raise HTTPException(status_code=404, detail="Session not found")
-    stats = await _session_stats(user["id"], s["_id"])
-    return SessionOut(id=str(s["_id"]), name=s["name"], created_at=s["created_at"], **stats)
+    stats = await _set_stats(user["id"], session_id)
+    created = s.get("created_at", now_iso())
+    if isinstance(created, datetime):
+        created = created.isoformat()
+    return SessionOut(id=session_id, name=s["name"], created_at=str(created), **stats)
 
 
 @api.delete("/sessions/{session_id}")
-async def delete_session(session_id: str, user=CurrentUser):
-    sid = oid(session_id)
-    res = await db.sessions.delete_one({"_id": sid, "user_id": user["id"]})
-    if res.deleted_count == 0:
+async def delete_session(session_id: str, user=DynUser):
+    s = await db.select_one("word_sets", {"id": f"eq.{session_id}", "user_id": f"eq.{user['id']}"})
+    if not s:
         raise HTTPException(status_code=404, detail="Session not found")
-    await db.words.delete_many({"session_id": sid, "user_id": user["id"]})
+    await db.delete("vocabulary_words", {"set_id": f"eq.{session_id}", "user_id": f"eq.{user['id']}"})
+    await db.delete("word_sets", {"id": f"eq.{session_id}", "user_id": f"eq.{user['id']}"})
     return {"ok": True}
 
 
 @api.get("/sessions/{session_id}/stats")
-async def session_stats_detail(session_id: str, user=CurrentUser):
-    sid = oid(session_id)
-    session = await db.sessions.find_one({"_id": sid, "user_id": user["id"]})
+async def session_stats_detail(session_id: str, user=DynUser):
+    session = await db.select_one("word_sets", {"id": f"eq.{session_id}", "user_id": f"eq.{user['id']}"})
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    words = await db.words.find({"user_id": user["id"], "session_id": sid}).to_list(2000)
-    word_ids = [w["_id"] for w in words]
-    history = await db.test_history.find({
-        "user_id": user["id"],
-        "word_id": {"$in": word_ids},
-    }).sort("timestamp", 1).to_list(5000)
+    words = await db.select("vocabulary_words", {"user_id": f"eq.{user['id']}", "set_id": f"eq.{session_id}"})
+    word_ids = [str(w["id"]) for w in words]
+
+    history = await db.select("test_answers",
+        {"user_id": f"eq.{user['id']}", "word_id": f"in.({','.join(word_ids)})"},
+        order="created_at.asc",
+    )
 
     total_attempts = len(history)
     avg_score = round(sum(h["score"] for h in history) / total_attempts, 1) if total_attempts else 0.0
     correct = sum(1 for h in history if h["score"] >= 85)
     accuracy = round(100 * correct / total_attempts, 1) if total_attempts else 0.0
     mastered = sum(1 for w in words if w.get("repetitions", 0) >= 3 and w.get("last_score", 0) >= 80)
-    tests_taken = await db.tests.count_documents({"user_id": user["id"], "session_id": sid, "completed": True})
 
-    score_history = [{"timestamp": h["timestamp"], "score": h["score"]} for h in history]
+    sessions_count = await db.count("test_sessions",
+        {"user_id": f"eq.{user['id']}", "set_id": f"eq.{session_id}", "ended_at": f"not.is.null"}
+    )
 
-    # Per-word stats
+    score_history = [{"timestamp": h["created_at"] if isinstance(h["created_at"], str) else h["created_at"].isoformat(), "score": h["score"]} for h in history]
+
     by_word = {}
     for h in history:
         wid = str(h["word_id"])
@@ -378,7 +350,7 @@ async def session_stats_detail(session_id: str, user=CurrentUser):
 
     per_word = []
     for w in words:
-        wid = str(w["_id"])
+        wid = str(w["id"])
         bw = by_word.get(wid, {"attempts": 0, "total_score": 0, "scores": []})
         per_word.append({
             "id": wid,
@@ -394,35 +366,33 @@ async def session_stats_detail(session_id: str, user=CurrentUser):
         })
     per_word.sort(key=lambda r: (r["avg_score"] if r["attempts"] else 999, -r["attempts"]))
 
+    created = session.get("created_at", now_iso())
+    if isinstance(created, datetime):
+        created = created.isoformat()
+
     return {
-        "session": {
-            "id": str(session["_id"]),
-            "name": session["name"],
-            "created_at": session.get("created_at"),
-        },
+        "session": {"id": session_id, "name": session["name"], "created_at": str(created)},
         "totals": {
             "words": len(words),
             "mastered": mastered,
             "total_attempts": total_attempts,
             "avg_score": avg_score,
             "accuracy": accuracy,
-            "tests_taken": tests_taken,
+            "tests_taken": sessions_count,
         },
         "score_history": score_history,
         "per_word": per_word,
     }
 
 
-# ---------- Words ----------
 @api.post("/words", response_model=WordOut)
-async def create_word(body: WordCreate, user=CurrentUser):
-    session = await db.sessions.find_one({"_id": oid(body.session_id), "user_id": user["id"]})
+async def create_word(body: WordCreate, user=DynUser):
+    session = await db.select_one("word_sets", {"id": f"eq.{body.session_id}", "user_id": f"eq.{user['id']}"})
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
     german = body.german_word.strip()
     article, base = parse_german(german)
-    # Auto-translate if not provided
     romanian = (body.romanian_translation or "").strip()
     if not romanian:
         try:
@@ -433,77 +403,82 @@ async def create_word(body: WordCreate, user=CurrentUser):
 
     doc = {
         "user_id": user["id"],
-        "session_id": session["_id"],
+        "set_id": body.session_id,
         "german_word": german,
         "base_word": base,
         "article": article,
         "romanian_translation": romanian,
         "ease_factor": 2.5,
-        "interval": 1,
+        "interval_days": 1,
         "repetitions": 0,
         "last_score": 0,
+        "total_attempts": 0,
+        "total_correct": 0,
         "next_review_date": now_iso(),
-        "created_at": now_iso(),
+        "updated_at": now_iso(),
     }
-    result = await db.words.insert_one(doc)
-    doc["_id"] = result.inserted_id
-    return serialize_word(doc)
+    row = await db.insert("vocabulary_words", doc)
+    return _serialize_word(row, body.session_id)
 
 
 @api.get("/sessions/{session_id}/words", response_model=List[WordOut])
-async def list_words(session_id: str, user=CurrentUser):
-    sid = oid(session_id)
-    words = await db.words.find({"user_id": user["id"], "session_id": sid}).sort("created_at", -1).to_list(2000)
-    return [serialize_word(w) for w in words]
+async def list_words(session_id: str, user=DynUser):
+    rows = await db.select("vocabulary_words",
+        {"user_id": f"eq.{user['id']}", "set_id": f"eq.{session_id}"},
+        order="created_at.desc",
+    )
+    return [_serialize_word(w, session_id) for w in rows]
 
 
 @api.delete("/words/{word_id}")
-async def delete_word(word_id: str, user=CurrentUser):
-    res = await db.words.delete_one({"_id": oid(word_id), "user_id": user["id"]})
-    if res.deleted_count == 0:
+async def delete_word(word_id: str, user=DynUser):
+    w = await db.select_one("vocabulary_words", {"id": f"eq.{word_id}", "user_id": f"eq.{user['id']}"})
+    if not w:
         raise HTTPException(status_code=404, detail="Word not found")
+    await db.delete("vocabulary_words", {"id": f"eq.{word_id}", "user_id": f"eq.{user['id']}"})
     return {"ok": True}
 
 
-# ---------- Tests ----------
 @api.post("/tests/start")
-async def start_test(body: TestStartIn, user=CurrentUser):
-    sid = oid(body.session_id)
-    session = await db.sessions.find_one({"_id": sid, "user_id": user["id"]})
+async def start_test(body: TestStartIn, user=DynUser):
+    session = await db.select_one("word_sets", {"id": f"eq.{body.session_id}", "user_id": f"eq.{user['id']}"})
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
     now = now_iso()
-    # Words due for review (next_review_date <= now). If none due, use all words.
-    cursor = db.words.find({
-        "user_id": user["id"],
-        "session_id": sid,
-        "next_review_date": {"$lte": now},
+    due = await db.select("vocabulary_words", {
+        "user_id": f"eq.{user['id']}",
+        "set_id": f"eq.{body.session_id}",
+        "next_review_date": f"lte.{now}",
     })
-    due = await cursor.to_list(2000)
     if not due:
-        due = await db.words.find({"user_id": user["id"], "session_id": sid}).to_list(2000)
+        due = await db.select("vocabulary_words", {
+            "user_id": f"eq.{user['id']}",
+            "set_id": f"eq.{body.session_id}",
+        })
     if not due:
         raise HTTPException(status_code=400, detail="No words in this session yet")
 
     random.shuffle(due)
     selected = due[:20]
+
     test_doc = {
         "user_id": user["id"],
-        "session_id": sid,
-        "word_ids": [w["_id"] for w in selected],
-        "created_at": now,
-        "completed": False,
-        "answers": [],  # list of {word_id, user_input, score, correct_answer, timestamp}
+        "set_id": body.session_id,
+        "total_questions": 0,
+        "unique_words": len(selected),
+        "correct_answers": 0,
+        "average_score": 0,
     }
-    result = await db.tests.insert_one(test_doc)
+    row = await db.insert("test_sessions", test_doc)
+
     return {
-        "test_id": str(result.inserted_id),
+        "test_id": str(row["id"]),
         "session_name": session["name"],
         "total_unique": len(selected),
         "words": [
             {
-                "id": str(w["_id"]),
+                "id": str(w["id"]),
                 "romanian_translation": w.get("romanian_translation", ""),
                 "german_word": w["german_word"],
                 "article": w.get("article", ""),
@@ -515,11 +490,11 @@ async def start_test(body: TestStartIn, user=CurrentUser):
 
 
 @api.post("/tests/submit")
-async def submit_answer(body: TestSubmitIn, user=CurrentUser):
-    test = await db.tests.find_one({"_id": oid(body.test_id), "user_id": user["id"]})
+async def submit_answer(body: TestSubmitIn, user=DynUser):
+    test = await db.select_one("test_sessions", {"id": f"eq.{body.test_id}", "user_id": f"eq.{user['id']}"})
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
-    word = await db.words.find_one({"_id": oid(body.word_id), "user_id": user["id"]})
+    word = await db.select_one("vocabulary_words", {"id": f"eq.{body.word_id}", "user_id": f"eq.{user['id']}"})
     if not word:
         raise HTTPException(status_code=404, detail="Word not found")
 
@@ -535,146 +510,147 @@ async def submit_answer(body: TestSubmitIn, user=CurrentUser):
         result = evaluate_answer(body.user_input, correct)
         result["skipped"] = False
 
-    # Update SR
     sr = update_spaced_repetition(word, result["score"])
-    await db.words.update_one({"_id": word["_id"]}, {"$set": sr})
+    sr["total_attempts"] = word.get("total_attempts", 0) + 1
+    if result["score"] >= 85:
+        sr["total_correct"] = word.get("total_correct", 0) + 1
+    sr["updated_at"] = now_iso()
+    await db.update("vocabulary_words", sr, {"id": f"eq.{word['id']}"})
 
-    # Record in test history
-    history_doc = {
+    answer_doc = {
+        "session_id": body.test_id,
+        "word_id": body.word_id,
         "user_id": user["id"],
-        "session_id": word["session_id"],
-        "word_id": word["_id"],
-        "test_id": test["_id"],
+        "romanian_prompt": word.get("romanian_translation", ""),
+        "correct_german": correct,
         "user_input": "" if body.skipped else body.user_input,
-        "correct_answer": correct,
-        "romanian_translation": word.get("romanian_translation", ""),
-        "article": word.get("article", ""),
         "score": result["score"],
-        "skipped": body.skipped,
-        "timestamp": now_iso(),
+        "is_correct": result["score"] >= 85,
     }
-    await db.test_history.insert_one(history_doc)
-
-    # Append to test answers
-    await db.tests.update_one(
-        {"_id": test["_id"]},
-        {"$push": {"answers": {
-            "word_id": str(word["_id"]),
-            "user_input": history_doc["user_input"],
-            "correct_answer": correct,
-            "romanian_translation": history_doc["romanian_translation"],
-            "article": history_doc["article"],
-            "score": result["score"],
-            "skipped": body.skipped,
-            "timestamp": history_doc["timestamp"],
-        }}},
-    )
+    await db.insert("test_answers", answer_doc)
 
     return {
         "score": result["score"],
         "correct_answer": correct,
-        "article_correct": result["article_correct"],
-        "base_correct": result["base_correct"],
-        "distance": result["distance"],
-        "is_correct": result["score"] >= 85,  # used to decide reinsertion client-side
+        "article_correct": result.get("article_correct", False),
+        "base_correct": result.get("base_correct", False),
+        "distance": result.get("distance", -1),
+        "is_correct": result["score"] >= 85,
     }
 
 
 @api.post("/tests/{test_id}/finish")
-async def finish_test(test_id: str, user=CurrentUser):
-    test = await db.tests.find_one({"_id": oid(test_id), "user_id": user["id"]})
+async def finish_test(test_id: str, user=DynUser):
+    test = await db.select_one("test_sessions", {"id": f"eq.{test_id}", "user_id": f"eq.{user['id']}"})
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
-    await db.tests.update_one(
-        {"_id": test["_id"]},
-        {"$set": {"completed": True, "finished_at": now_iso()}},
-    )
-    answers = test.get("answers", [])
-    if answers:
-        avg = round(sum(a["score"] for a in answers) / len(answers), 1)
-    else:
-        avg = 0.0
-    return {"ok": True, "avg_score": avg, "total_answers": len(answers)}
+
+    answers = await db.select("test_answers", {"session_id": f"eq.{test_id}"})
+    total = len(answers)
+    avg = round(sum(a["score"] for a in answers) / total, 1) if total else 0.0
+    correct = sum(1 for a in answers if a["is_correct"])
+
+    await db.update("test_sessions", {
+        "ended_at": now_iso(),
+        "total_questions": total,
+        "correct_answers": correct,
+        "average_score": avg,
+    }, {"id": f"eq.{test_id}"})
+
+    return {"ok": True, "avg_score": avg, "total_answers": total}
 
 
 @api.get("/tests/{test_id}")
-async def get_test(test_id: str, user=CurrentUser):
-    test = await db.tests.find_one({"_id": oid(test_id), "user_id": user["id"]})
+async def get_test(test_id: str, user=DynUser):
+    test = await db.select_one("test_sessions", {"id": f"eq.{test_id}", "user_id": f"eq.{user['id']}"})
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
-    answers = test.get("answers", [])
-    avg = round(sum(a["score"] for a in answers) / len(answers), 1) if answers else 0.0
+
+    answers = await db.select("test_answers", {"session_id": f"eq.{test_id}"})
+    total = len(answers)
+    avg = round(sum(a["score"] for a in answers) / total, 1) if total else 0.0
+
+    word_ids = list({str(a["word_id"]) for a in answers})
+    words = await db.select("vocabulary_words",
+        {"id": f"in.({','.join(word_ids)})", "user_id": f"eq.{user['id']}"}) if word_ids else []
+    word_article = {str(w["id"]): w.get("article", "") for w in words}
+
     return {
-        "test_id": str(test["_id"]),
-        "session_id": str(test["session_id"]),
-        "created_at": test["created_at"],
-        "completed": test.get("completed", False),
-        "answers": answers,
+        "test_id": test_id,
+        "session_id": str(test.get("set_id", "")),
+        "created_at": test.get("started_at", ""),
+        "completed": test.get("ended_at") is not None,
+        "answers": [
+            {
+                "word_id": str(a["word_id"]),
+                "user_input": a.get("user_input", ""),
+                "correct_answer": a.get("correct_german", ""),
+                "romanian_translation": a.get("romanian_prompt", ""),
+                "article": word_article.get(str(a["word_id"]), ""),
+                "score": a.get("score", 0),
+                "timestamp": a.get("created_at", "") if isinstance(a.get("created_at"), str) else a.get("created_at", "").isoformat() if a.get("created_at") else "",
+            }
+            for a in answers
+        ],
         "avg_score": avg,
-        "total_answers": len(answers),
+        "total_answers": total,
     }
 
 
-# ---------- Statistics ----------
 @api.get("/stats/overview")
-async def stats_overview(user=CurrentUser):
+async def stats_overview(user=DynUser):
     uid = user["id"]
-    total_words = await db.words.count_documents({"user_id": uid})
-    total_sessions = await db.sessions.count_documents({"user_id": uid})
-    history = await db.test_history.find({"user_id": uid}).sort("timestamp", -1).to_list(1000)
+    total_words = await db.count("vocabulary_words", {"user_id": f"eq.{uid}"})
+    total_sessions = await db.count("word_sets", {"user_id": f"eq.{uid}"})
+
+    history = await db.select("test_answers", {"user_id": f"eq.{uid}"}, order="created_at.desc")
     total_attempts = len(history)
     avg_score = round(sum(h["score"] for h in history) / total_attempts, 1) if total_attempts else 0.0
-    accuracy = round(
-        100 * sum(1 for h in history if h["score"] >= 85) / total_attempts, 1
-    ) if total_attempts else 0.0
-    mastered = await db.words.count_documents({
-        "user_id": uid,
-        "repetitions": {"$gte": 3},
-        "last_score": {"$gte": 80},
-    })
+    accuracy = round(100 * sum(1 for h in history if h["score"] >= 85) / total_attempts, 1) if total_attempts else 0.0
 
-    # Score history (last 30 attempts, oldest -> newest)
+    all_words = await db.select("vocabulary_words", {"user_id": f"eq.{uid}"})
+    mastered = sum(1 for w in all_words if w.get("repetitions", 0) >= 3 and w.get("last_score", 0) >= 80)
+
     recent = list(reversed(history[:60]))
     score_history = [
-        {"timestamp": h["timestamp"], "score": h["score"]} for h in recent
+        {"timestamp": h["created_at"] if isinstance(h["created_at"], str) else h["created_at"].isoformat(), "score": h["score"]}
+        for h in recent
     ]
 
-    # Hardest words: lowest avg score, group by word_id
-    hardest_pipeline = [
-        {"$match": {"user_id": uid}},
-        {"$group": {
-            "_id": "$word_id",
-            "avg_score": {"$avg": "$score"},
-            "attempts": {"$sum": 1},
-            "last_input": {"$last": "$user_input"},
-            "correct_answer": {"$last": "$correct_answer"},
-            "romanian_translation": {"$last": "$romanian_translation"},
-            "article": {"$last": "$article"},
-        }},
-        {"$match": {"attempts": {"$gte": 1}}},
-        {"$sort": {"avg_score": 1}},
-        {"$limit": 10},
-    ]
-    hardest = []
-    async for row in db.test_history.aggregate(hardest_pipeline):
-        hardest.append({
-            "word_id": str(row["_id"]),
-            "avg_score": round(row["avg_score"], 1),
-            "attempts": row["attempts"],
-            "correct_answer": row["correct_answer"],
-            "romanian_translation": row["romanian_translation"],
-            "article": row["article"],
-        })
+    by_word = {}
+    for h in history:
+        wid = str(h["word_id"])
+        s = by_word.setdefault(wid, {"scores": [], "attempts": 0, "last": h})
+        s["scores"].append(h["score"])
+        s["attempts"] += 1
+        s["last"] = h
 
-    # Streak: consecutive days with at least one test attempt
+    word_map = {str(w["id"]): w for w in all_words}
+    hardest_list = []
+    for wid, s in by_word.items():
+        if s["attempts"] >= 1:
+            w = word_map.get(wid, {})
+            hardest_list.append({
+                "word_id": wid,
+                "avg_score": round(sum(s["scores"]) / s["attempts"], 1),
+                "attempts": s["attempts"],
+                "correct_answer": s["last"].get("correct_german", ""),
+                "romanian_translation": s["last"].get("romanian_prompt", ""),
+                "article": w.get("article", ""),
+            })
+    hardest_list.sort(key=lambda x: x["avg_score"])
+    hardest = hardest_list[:10]
+
     days = set()
     for h in history:
-        ts = h["timestamp"]
-        try:
-            day = ts[:10]
-            days.add(day)
-        except Exception:
-            pass
+        ts = h.get("created_at", "")
+        if isinstance(ts, datetime):
+            days.add(ts.date().isoformat())
+        elif isinstance(ts, str):
+            try:
+                days.add(ts[:10])
+            except Exception:
+                pass
     today = datetime.now(timezone.utc).date()
     streak = 0
     from datetime import timedelta as _td
@@ -682,6 +658,20 @@ async def stats_overview(user=CurrentUser):
     while cur.isoformat() in days:
         streak += 1
         cur = cur - _td(days=1)
+
+    tests = await db.select("test_sessions", {"user_id": f"eq.{uid}", "ended_at": f"not.is.null"}, order="started_at.asc")
+    test_scores = []
+    for t in tests:
+        tid = str(t["id"])
+        answers = await db.select("test_answers", {"session_id": f"eq.{tid}"})
+        if answers:
+            avg = round(sum(a["score"] for a in answers) / len(answers), 1)
+        else:
+            avg = 0
+        started = t.get("started_at", "")
+        if isinstance(started, datetime):
+            started = started.isoformat()
+        test_scores.append({"test_id": tid, "avg_score": avg, "date": str(started)[:10]})
 
     return {
         "total_words": total_words,
@@ -693,23 +683,23 @@ async def stats_overview(user=CurrentUser):
         "streak_days": streak,
         "score_history": score_history,
         "hardest_words": hardest,
+        "test_scores": test_scores,
     }
 
 
 @api.get("/history")
-async def history(limit: int = 100, user=CurrentUser):
-    docs = await db.test_history.find({"user_id": user["id"]}).sort("timestamp", -1).to_list(limit)
+async def history(limit: int = 100, user=DynUser):
+    docs = await db.select("test_answers", {"user_id": f"eq.{user['id']}"}, order="created_at.desc", limit=limit)
     return [
         {
-            "id": str(d["_id"]),
+            "id": str(d["id"]),
             "word_id": str(d["word_id"]),
             "user_input": d.get("user_input", ""),
-            "correct_answer": d.get("correct_answer", ""),
-            "romanian_translation": d.get("romanian_translation", ""),
+            "correct_answer": d.get("correct_german", ""),
+            "romanian_translation": d.get("romanian_prompt", ""),
             "article": d.get("article", ""),
             "score": d.get("score", 0),
-            "skipped": d.get("skipped", False),
-            "timestamp": d.get("timestamp"),
+            "timestamp": d.get("created_at", ""),
         }
         for d in docs
     ]

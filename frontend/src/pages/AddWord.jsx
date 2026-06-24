@@ -53,7 +53,10 @@ export default function AddWord() {
   }, [german]);
 
   const save = async (keepGoing = true) => {
-    if (!german.trim()) return;
+    if (!german.trim()) {
+      if (!keepGoing) { navigate("/"); }
+      return;
+    }
     setSaving(true);
     try {
       const { data } = await api.post("/words", {
@@ -131,11 +134,11 @@ export default function AddWord() {
               <Button
                 variant="outline"
                 onClick={() => save(false)}
-                disabled={saving || !german.trim()}
+                disabled={saving}
                 className="flex-1 h-12 rounded-lg"
                 data-testid="add-word-save-session"
               >
-                <Check className="w-4 h-4 mr-2" /> Save & finish session
+                <Check className="w-4 h-4 mr-2" /> Finish session
               </Button>
             </div>
           </div>

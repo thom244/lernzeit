@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { X, Send, HelpCircle, Lightbulb } from "lucide-react";
 import { articleColor } from "@/lib/articleColors";
+import { SpeakButton } from "@/components/SpeakButton";
 
 const MAX_QUESTIONS = 20;
 
@@ -24,7 +25,7 @@ function randomReinsertOffset() {
 function TypingOverlay({ value, correctGerman, correctArticle, hintMode }) {
   const v = value;
   if (!v) {
-    return <span className="text-muted-foreground/50">der …</span>;
+    return <span className="text-muted-foreground/50">Type translation...</span>;
   }
 
   const lowerV = v.toLowerCase();
@@ -77,6 +78,7 @@ export default function Test() {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [feedbackFlash, setFeedbackFlash] = useState(null);
+  const [correctAnswer, setCorrectAnswer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [finished, setFinished] = useState(false);
   const [hintMode, setHintMode] = useState(false);
@@ -146,8 +148,12 @@ export default function Test() {
         skipped: skip,
       });
       const wasIncorrect = skip || !data.is_correct;
+      setCorrectAnswer(wasIncorrect ? currentWord.german_word : null);
       setFeedbackFlash(wasIncorrect ? "incorrect" : "correct");
-      setTimeout(() => advanceOrFinish(wasIncorrect), 380);
+      setTimeout(() => {
+        setCorrectAnswer(null);
+        advanceOrFinish(wasIncorrect);
+      }, wasIncorrect ? 1800 : 380);
     } catch (e) {
       toast.error(formatApiError(e));
     } finally {
@@ -193,6 +199,13 @@ export default function Test() {
         </div>
         <Progress value={progressPct} className="h-1" />
 
+        {correctAnswer && (
+          <div className="rounded-xl border border-[#c82936]/30 bg-[#c82936]/5 p-4 text-center animate-fade-in-up">
+            <p className="text-xs uppercase tracking-[0.2em] font-bold text-muted-foreground mb-1">Correct answer</p>
+            <p className="font-heading font-bold text-2xl">{correctAnswer}</p>
+          </div>
+        )}
+
         {/* Main test area */}
         <div
           key={`${currentWord.id}-${currentIdx}`}
@@ -205,12 +218,15 @@ export default function Test() {
           <p className="uppercase text-[10px] tracking-[0.3em] font-bold text-muted-foreground mb-4">
             Translate to German (with article)
           </p>
-          <h2
-            className="font-heading font-bold tracking-tight text-5xl sm:text-6xl leading-none"
-            data-testid="test-romanian-word"
-          >
-            {currentWord.romanian_translation || <span className="text-muted-foreground">(no translation)</span>}
-          </h2>
+          <div className="flex items-center justify-center gap-3">
+            <h2
+              className="font-heading font-bold tracking-tight text-5xl sm:text-6xl leading-none"
+              data-testid="test-romanian-word"
+            >
+              {currentWord.romanian_translation || <span className="text-muted-foreground">(no translation)</span>}
+            </h2>
+            <SpeakButton text={currentWord.german_word} size="md" testId="test-speak-btn" />
+          </div>
 
           {/* Custom typing area with overlay for live colorization */}
           <div className="mt-10 max-w-md mx-auto">

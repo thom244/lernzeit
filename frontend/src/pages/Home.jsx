@@ -128,11 +128,11 @@ export default function Home() {
     if (!newSessionName.trim()) return;
     setCreating(true);
     try {
-      const { data } = await api.post("/sessions", { name: newSessionName.trim() });
+      await api.post("/sessions", { name: newSessionName.trim() });
       toast.success("Session created");
       setNewSessionName("");
       setDialogOpen(false);
-      navigate(`/session/${data.id}/add-word`);
+      load();
     } catch (e) {
       toast.error(formatApiError(e));
     } finally {
@@ -199,7 +199,7 @@ export default function Home() {
                   </div>
                   <DialogFooter>
                     <Button type="submit" disabled={creating || !newSessionName.trim()} className="h-11 rounded-lg" data-testid="create-session-submit">
-                      {creating ? "Creating…" : "Create & add words"}
+                      {creating ? "Creating\u2026" : "Create session"}
                     </Button>
                   </DialogFooter>
                 </form>

@@ -37,10 +37,10 @@ export default function Statistics() {
     return <Layout><div className="text-muted-foreground text-sm">Loading statistics…</div></Layout>;
   }
 
-  const chartData = (stats.score_history || []).map((p, i) => ({
+  const chartData = (stats.test_scores || []).map((t, i) => ({
     i: i + 1,
-    score: p.score,
-    when: p.timestamp?.slice(5, 10) || "",
+    score: t.avg_score,
+    date: t.date || "",
   }));
 
   return (
@@ -62,8 +62,8 @@ export default function Statistics() {
         </section>
 
         <section className="rounded-xl border border-border bg-card p-6">
-          <h2 className="font-heading font-semibold text-xl tracking-tight">Score history</h2>
-          <p className="text-xs text-muted-foreground">Last {chartData.length} answers</p>
+          <h2 className="font-heading font-semibold text-xl tracking-tight">Test results over time</h2>
+          <p className="text-xs text-muted-foreground">Average score per completed test</p>
           <div className="h-72 mt-6" style={{ minHeight: 280 }}>
             {chartData.length === 0 ? (
               <div className="h-full grid place-items-center text-sm text-muted-foreground">
@@ -82,7 +82,7 @@ export default function Statistics() {
                       borderRadius: "0.5rem",
                       fontSize: "12px",
                     }}
-                    labelFormatter={(l) => `#${l}`}
+                    labelFormatter={(l) => `Test #${l}`}
                   />
                   <Line type="monotone" dataKey="score" stroke="#0062a3" strokeWidth={2.5} dot={{ r: 3, fill: "#0062a3" }} activeDot={{ r: 5 }} />
                 </LineChart>

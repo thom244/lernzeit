@@ -1,13 +1,12 @@
-"""Auth utilities: password hashing, JWT, FastAPI dependency."""
 import os
 import bcrypt
 import jwt
 from datetime import datetime, timezone, timedelta
-from fastapi import HTTPException, Request, Depends
-from bson import ObjectId
+from fastapi import HTTPException, Request
+import supabase_db as db
 
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_MINUTES = 60 * 24  # 1 day
+ACCESS_TOKEN_MINUTES = 60 * 24
 REFRESH_TOKEN_DAYS = 30
 
 
@@ -78,22 +77,19 @@ def decode_token(token: str, expected_type: str = "access") -> dict:
     return payload
 
 
-async def get_current_user_factory(db):
-    async def get_current_user(request: Request) -> dict:
-        token = _extract_token(request)
-        if not token:
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        try:
-            payload = decode_token(token, "access")
-            user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
-            if not user:
-                raise HTTPException(status_code=401, detail="User not found")
-            user["id"] = str(user["_id"])
-            del user["_id"]
-            user.pop("password_hash", None)
-            return user
-        except jwt.ExpiredSignatureError:
-            raise HTTPException(status_code=401, detail="Token expired")
-        except jwt.InvalidTokenError:
-            raise HTTPException(status_code=401, detail="Invalid token")
-    return get_current_user
+async def get_current_user(request: Request) -> dict:
+    token = _extract_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = decode_token(token, "access")
+        user = await db.select_one("profiles", {"id": f"eq.{payload['sub']}"})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        user["id"] = str(user["id"])
+        user.pop("password_hash", None)
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")

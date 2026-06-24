@@ -10,13 +10,11 @@ import { ArticleBadge } from "@/components/GermanWord";
 import { SpeakButton } from "@/components/SpeakButton";
 import { articleColor } from "@/lib/articleColors";
 
-/** Render the user's input with mismatched characters highlighted vs the correct base word. */
 function DiffText({ user, correct }) {
   const u = (user || "").toLowerCase();
   const c = (correct || "").toLowerCase();
   if (!u) return <span className="text-muted-foreground italic">(no input)</span>;
   const out = [];
-  const maxLen = Math.max(u.length, c.length);
   for (let i = 0; i < u.length; i++) {
     const ok = i < c.length && u[i] === c[i];
     out.push(
@@ -25,13 +23,6 @@ function DiffText({ user, correct }) {
         className={ok ? "" : "bg-[#c82936]/15 text-[#c82936] dark:text-[#ff7a82] rounded-sm px-[1px]"}
       >
         {user[i]}
-      </span>
-    );
-  }
-  if (u.length < c.length) {
-    out.push(
-      <span key="missing" className="bg-[#c82936]/15 text-[#c82936] dark:text-[#ff7a82] rounded-sm px-[1px]">
-        {"·".repeat(maxLen - u.length)}
       </span>
     );
   }
@@ -115,23 +106,21 @@ export default function Results() {
             </thead>
             <tbody>
               {answers.map((a, i) => {
-                const correctParts = (a.correct_answer || "").split(/\s+/);
-                const correctArticle = (a.article || "").toLowerCase();
-                const correctBase = correctParts[0]?.toLowerCase() === correctArticle ? correctParts.slice(1).join(" ") : a.correct_answer;
-                const userParts = (a.user_input || "").toLowerCase().split(/\s+/);
-                const userArticle = userParts[0] && ["der","die","das"].includes(userParts[0]) ? userParts[0] : "";
-                const userBase = userArticle ? userParts.slice(1).join(" ") : (a.user_input || "");
-                const articleOk = userArticle === correctArticle;
+                const correctArt = (a.article || "").toLowerCase();
+                const correctColor = articleColor(correctArt);
+                const userInput = a.user_input || "";
+                const uiLower = userInput.toLowerCase();
+                const uiParts = uiLower.split(/\s+/);
+                const hasArticle = uiParts[0] && ["der","die","das"].includes(uiParts[0]);
+                const articleOk = hasArticle && uiParts[0] === correctArt;
+                const correctArtInAnswer = (a.correct_answer || "").toLowerCase().startsWith(correctArt + " ");
                 return (
                   <tr key={i} className="border-b border-border last:border-0" data-testid={`result-row-${i}`}>
                     <td className="px-4 py-4 font-heading font-medium">{a.romanian_translation}</td>
                     <td className="px-4 py-4">
                       <div className="flex items-center gap-2">
-                        <span className="font-heading font-semibold">
-                          {correctArticle && (
-                            <span style={{ color: articleColor(correctArticle) }}>{correctArticle} </span>
-                          )}
-                          <span>{correctBase}</span>
+                        <span className="font-heading font-semibold" style={correctArt && correctArtInAnswer ? { color: correctColor } : undefined}>
+                          {a.correct_answer}
                         </span>
                         <SpeakButton text={a.correct_answer} testId={`speak-result-${i}`} />
                       </div>
@@ -141,15 +130,16 @@ export default function Results() {
                         <span className="italic text-muted-foreground">skipped</span>
                       ) : (
                         <span>
-                          {userArticle && (
-                            <span
-                              className={articleOk ? "" : "bg-[#c82936]/15 rounded-sm px-1"}
-                              style={{ color: articleColor(userArticle) || undefined }}
-                            >
-                              {userArticle}{" "}
-                            </span>
+                          {a.score < 85 && (
+                            <div className="text-xs text-muted-foreground mb-1">Correct: <span style={correctArt ? { color: correctColor, fontWeight: 600 } : { fontWeight: 600 }}>{a.correct_answer}</span></div>
                           )}
-                          <DiffText user={userBase} correct={correctBase} />
+                          {hasArticle ? (
+                            <span style={{ color: articleColor(uiParts[0]) || undefined }}>{userInput.slice(0, uiParts[0].length)}{" "}</span>
+                          ) : null}
+                          <DiffText
+                            user={hasArticle ? userInput.slice(uiParts[0].length + 1) : userInput}
+                            correct={correctArtInAnswer ? a.correct_answer.slice(correctArt.length + 1) : a.correct_answer}
+                          />
                         </span>
                       )}
                     </td>
