@@ -1,0 +1,47 @@
+{
+  "summary": "First iteration end-to-end testing of German Vocab Learner. Backend: 23/23 pytest assertions passed (auth, sessions, translate, words, tests, scoring, stats, history, unauthorized access). Frontend: full E2E user journey verified — register → new session → add 4 German words with DeepL auto-translate (der Tisch→masa, die Schule→școala, das Buch→cartea, der Mann→bărbatul) → start test → reinsertion of wrong answer at Q5 (offset 4, within 2–5) → results → statistics → theme toggle (persisted) → logout → login back. All data-testids resolve correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/* cookies", "issue": "Cookies set with secure=False; OK for the current preview reverse-proxy via http, but for production with HTTPS-only cross-site behavior the secure flag and SameSite=None may be required. Currently SameSite=lax works because frontend & backend share same origin via the ingress."},
+      {"endpoint": "/api/tests/start", "issue": "If a session has no due words, it falls back to all words. But if the session is empty it returns HTTP 400 (acceptable). Consider 200 + empty list to let UI render a friendly message instead of relying on toast."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Test.jsx progress label", "issue": "Progress text shows `{questionNumber}/{Math.min(20, totalUnique*2)}` — when reinsertions push the queue past 2×unique, users see values like '11/8'. Should use MAX_QUESTIONS (20) as denominator, since reinsertion can legitimately exceed 2×unique up to 20.", "selector": "[data-testid='test-progress']", "priority": "MEDIUM"},
+      {"component": "Statistics.jsx (recharts)", "issue": "Console warnings: 'The width(-1) and height(-1) of chart should be greater than 0' — ResponsiveContainer renders before parent has computed dimensions. Add explicit minHeight (e.g. 240px) on chart wrapper or aspect ratio.", "selector": "[data-testid='stats-grid']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home dashboard", "issues": ["Session cards momentarily render as empty skeletons after login redirect (cards visible without text) — initial fetch loading state acceptable but consider showing a spinner or 'Loading sessions…' text inside the placeholder."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix Test.jsx progress denominator to use MAX_QUESTIONS (20) consistently; current Math.min(20, totalUnique*2) under-counts max when reinsertion grows the queue (UX: shows 11/8).",
+    "Add explicit height/aspect to recharts ResponsiveContainer on /statistics to remove width(-1)/height(-1) warnings.",
+    "Optional: replace empty card skeletons on Home with a clearer loading indicator."
+  ],
+  "critical_code_review_comments": [
+    "auth_utils.set_auth_cookies uses secure=False — fine for preview but not for production HTTPS deployments.",
+    "scoring.evaluate_answer treats missing correct_article as automatically article_correct=True; reasonable but means words without 'der/die/das' (e.g. plain verbs) cannot fail on article. Document this intent.",
+    "Tests reinsertion uses queue.slice() with insertion via splice — correct. randomReinsertOffset() uses 2 + floor(random()*4) → 2..5 inclusive — verified empirically (got offset 4).",
+    "server.py uses on_event('startup') which is deprecated in FastAPI; consider lifespan handler for future-proofing.",
+    "translator.py: no language detection — relies on caller passing German; OK because backend strips article before parsing but DeepL gets full text (incl 'der'). DeepL handles this fine in practice.",
+    "stats/overview aggregation `hardest_words` correct_answer/romanian_translation use $last in sort-undefined group — could pick arbitrary doc; consider $first with explicit sort, or fetch latest word doc."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (new)"
+  ],
+  "success_rate": {"backend": "100% (23/23)", "frontend": "100% (all critical flows working)"},
+  "test_credentials": "Admin admin@vocab.app/admin123; per-test users created dynamically e.g. testuser+<ts>@test.com / Test@1234",
+  "seed_data_creation": "Created multiple TEST_-prefixed sessions and words via API tests and one E2E session via UI. No cleanup performed (per-user data, no pollution of shared state).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend pytest suite is at /app/backend/tests/backend_test.py — covers auth, sessions, translate (DeepL live), words, tests flow, scoring module unit tests, stats, history, unauthorized. The reinsertion offset 2-5 was empirically verified in UI test. The only functional UX nit is the test progress denominator (shows N/8 when 4 unique words, but can exceed 8 due to reinsertion). DeepL API live and returning correct translations.",
+  "rca_of_the_issue": "No critical issues found. Two minor UX issues documented above (progress denominator, recharts dimensions)."
+}
