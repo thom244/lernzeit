@@ -259,41 +259,6 @@ class TestUnauthorized:
         assert requests.get(f"{API}/stats/overview").status_code == 401
 
 
-# --- TTS (new feature) ---
-class TestTTS:
-    def test_tts_requires_auth(self):
-        r = requests.post(f"{API}/tts", json={"text": "der Tisch"})
-        assert r.status_code == 401
-
-    def test_tts_returns_audio(self, user_session):
-        r = user_session.post(f"{API}/tts", json={"text": "der Tisch"})
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["mime"] == "audio/mpeg"
-        assert body["audio_base64"]
-        import base64
-        raw = base64.b64decode(body["audio_base64"])
-        assert len(raw) > 5000  # > 5KB
-
-    def test_tts_cache_is_faster_on_second_call(self, user_session):
-        text = f"die Schule {uuid.uuid4().hex[:4]}"
-        t0 = time.time()
-        r1 = user_session.post(f"{API}/tts", json={"text": text})
-        d1 = time.time() - t0
-        assert r1.status_code == 200
-        t0 = time.time()
-        r2 = user_session.post(f"{API}/tts", json={"text": text})
-        d2 = time.time() - t0
-        assert r2.status_code == 200
-        assert r1.json()["audio_base64"] == r2.json()["audio_base64"]
-        # Second call should be much faster (cached, no network)
-        assert d2 < max(0.5, d1 * 0.5)
-
-    def test_tts_empty_text_400(self, user_session):
-        r = user_session.post(f"{API}/tts", json={"text": "   "})
-        assert r.status_code == 400
-
-
 # --- Per-session stats (new feature) ---
 class TestSessionStatsDetail:
     def test_session_stats_shape_and_sort(self, user_session):

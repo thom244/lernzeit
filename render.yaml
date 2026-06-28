@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: lernzeit-backend
+    runtime: python
+    region: frankfurt
+    repo: https://github.com/thom244/lernzeit
+    branch: main
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: DEEPL_API_KEY
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: PYTHON_VERSION
+        value: 3.12.0
+
+  - type: web
+    name: lernzeit-frontend
+    runtime: static
+    region: frankfurt
+    repo: https://github.com/thom244/lernzeit
+    branch: main
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: build
+    envVars:
+      - key: REACT_APP_BACKEND_URL
+        sync: false

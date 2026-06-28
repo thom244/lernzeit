@@ -5,6 +5,7 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
 import os
+import asyncio
 import logging
 import random
 from datetime import datetime, timezone
@@ -22,16 +23,16 @@ from auth_utils import (
 )
 from scoring import evaluate_answer, parse_german, update_spaced_repetition
 from translator import translate_de_to_ro
-from tts import synthesize_german
 import supabase_db as db
 
 
 app = FastAPI(title="German Vocab Learner API")
 
-frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+frontend_url = os.environ.get("FRONTEND_URL", "")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[frontend_url, "http://localhost:3000"],
+    allow_origins=[frontend_url] if frontend_url else [],
+    allow_origin_regex=r"https?://(.*\.)?(vercel\.app|lokal\.host|localhost)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -97,11 +98,6 @@ class TranslateIn(BaseModel):
     text: str
 
 
-class TTSIn(BaseModel):
-    text: str
-    voice: Optional[str] = "alloy"
-
-
 class TestStartIn(BaseModel):
     session_id: str
 
@@ -149,19 +145,25 @@ def _word_to_dict(w: dict) -> dict:
 
 @app.on_event("startup")
 async def on_startup():
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@vocab.app")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
-    existing = await db.select_one("profiles", {"email": f"eq.{admin_email}"})
-    if existing is None:
-        await db.insert("profiles", {
-            "email": admin_email,
-            "password_hash": hash_password(admin_password),
-            "name": "Admin",
-            "auth_provider": "email",
-        })
-        logger.info("Seeded admin user")
-    elif not verify_password(admin_password, existing["password_hash"]):
-        await db.update("profiles", {"password_hash": hash_password(admin_password)}, {"email": f"eq.{admin_email}"})
+    asyncio.create_task(_seed_admin())
+
+async def _seed_admin():
+    try:
+        admin_email = os.environ.get("ADMIN_EMAIL", "admin@vocab.app")
+        admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
+        existing = await db.select_one("profiles", {"email": f"eq.{admin_email}"})
+        if existing is None:
+            await db.insert("profiles", {
+                "email": admin_email,
+                "password_hash": hash_password(admin_password),
+                "name": "Admin",
+                "auth_provider": "email",
+            })
+            logger.info("Seeded admin user")
+        elif not verify_password(admin_password, existing["password_hash"]):
+            await db.update("profiles", {"password_hash": hash_password(admin_password)}, {"email": f"eq.{admin_email}"})
+    except Exception:
+        logger.exception("Admin seeding failed")
 
 
 @app.on_event("shutdown")
@@ -236,22 +238,6 @@ async def translate(body: TranslateIn, user=DynUser):
     except Exception as e:
         logger.exception("DeepL translation failed")
         raise HTTPException(status_code=502, detail=f"Translation failed: {e}")
-
-
-@api.post("/tts")
-async def tts(body: TTSIn, user=DynUser):
-    text = (body.text or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Text required")
-    if len(text) > 200:
-        raise HTTPException(status_code=400, detail="Text too long")
-    try:
-        audio = await synthesize_german(text, voice=body.voice or "alloy")
-    except Exception as e:
-        logger.exception("TTS failed")
-        raise HTTPException(status_code=502, detail=f"TTS failed: {e}")
-    import base64
-    return {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime": "audio/mpeg"}
 
 
 async def _set_stats(user_id: str, set_id: str) -> dict:
